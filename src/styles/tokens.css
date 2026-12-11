@@ -1,0 +1,115 @@
+/* ===== Общие значения для обеих тем ===== */
+:root {
+  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-doc: "Inter", "Segoe UI", system-ui, sans-serif;
+
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 22px;
+  --fs-2xl: 28px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --topbar-h: 48px;
+  --toolbar-h: 44px;
+  --statusbar-h: 32px;
+  --nav-w: 248px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 180ms;
+
+  /* Ширина цветовых переходов при смене темы */
+  --theme-transition: background-color 240ms var(--ease), color 240ms var(--ease),
+    border-color 240ms var(--ease), box-shadow 240ms var(--ease);
+}
+
+/* ===== Тёмная тема (по умолчанию) ===== */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-app: #16171a;
+  --bg-surface: #1e2024;
+  --bg-elevated: #26282d;
+  --bg-hover: #2c2f35;
+  --bg-active: #33373f;
+  --bg-canvas: #111214;
+
+  --text-primary: #ececef;
+  --text-secondary: #a0a4ad;
+  --text-tertiary: #6b7079;
+  --text-on-accent: #ffffff;
+
+  --border: #2c2f35;
+  --border-strong: #3a3e46;
+  --focus-ring: rgba(77, 140, 255, 0.45);
+
+  --accent: #4d8cff;
+  --accent-hover: #3f7ef0;
+  --accent-soft: rgba(77, 140, 255, 0.16);
+
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --danger: #f87171;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
+
+  /* Документ всегда светлый, даже в тёмной теме приложения */
+  --page-bg: #fbfbfa;
+  --page-text: #202124;
+  --page-muted: #6b6f76;
+}
+
+/* ===== Светлая тема ===== */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-app: #f4f5f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-hover: #f0f1f4;
+  --bg-active: #e6e8ec;
+  --bg-canvas: #e9ebef;
+
+  --text-primary: #202124;
+  --text-secondary: #5f6368;
+  --text-tertiary: #9aa0a8;
+  --text-on-accent: #ffffff;
+
+  --border: #e3e5e9;
+  --border-strong: #cfd3d9;
+  --focus-ring: rgba(52, 120, 246, 0.35);
+
+  --accent: #3478f6;
+  --accent-hover: #2a6ae0;
+  --accent-soft: rgba(52, 120, 246, 0.12);
+
+  --success: #1e8e3e;
+  --warning: #b06000;
+  --danger: #d93025;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.14);
+
+  --page-bg: #ffffff;
+  --page-text: #202124;
+  --page-muted: #6b6f76;
+}
+:root.theme-switching,
+:root.theme-switching * {
+  transition: var(--theme-transition) !important;
+}
