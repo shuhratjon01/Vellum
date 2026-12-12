@@ -1,0 +1,172 @@
+/* ===== Окно экспорта ===== */
+.export-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 9, 11, 0.55);
+  animation: confirm-fade 140ms var(--ease);
+}
+
+.export-dialog {
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: var(--space-6);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  animation: confirm-in 160ms var(--ease);
+}
+
+.export-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.export-title {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.export-label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.export-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.export-name-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-ext {
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.field-hint {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+/* Карточки форматов */
+.format-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.format-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  text-align: left;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.format-card:hover:not(:disabled):not(.active) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.format-card.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.format-card:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.format-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.format-card-name {
+  font-weight: 600;
+}
+
+.format-card.active .format-card-name {
+  color: var(--accent);
+}
+
+.format-card-ext {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.format-card-badge {
+  margin-left: auto;
+  padding: 1px var(--space-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+}
+
+.format-card-desc {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.export-preview {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  word-break: break-all;
+}
+
+.export-error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+
+.export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 560px) {
+  .format-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  .export-backdrop {
+    display: none !important;
+  }
+}
