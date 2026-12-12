@@ -4,16 +4,15 @@ import { ImageOverlay, type ImageAlign, type ImageMode } from "./ImageOverlay";
 import { TableToolbar } from "./TableToolbar";
 import { HeaderFooterEditor } from "./HeaderFooterEditor";
 import { SelectionBar } from "./SelectionBar";
-import { EditorContextMenu, type MenuPosition, type MenuGroup } from "./EditorContextMenu";
+import { EditorContextMenu, type MenuGroup, type MenuPosition } from "./EditorContextMenu";
 import { buildContextGroups, type ContextTarget } from "../lib/contextMenuItems";
 import type { FormatState } from "./Toolbar";
-import { PAPER_COLORS } from "../lib/paperTheme";
 import {
   ACCEPT_ATTR,
-  isImageFile,
-  readFileAsDataUrl,
-  loadImageSize,
   fitWidth,
+  isImageFile,
+  loadImageSize,
+  readFileAsDataUrl,
 } from "../lib/imageUtils";
 import { beginImageDrag } from "../lib/imageDrag";
 import {
@@ -25,7 +24,7 @@ import {
   removeTable,
   tableOf,
 } from "../lib/tableUtils";
-import { ensureHeadingIds, geometryOf, geometryVars } from "../lib/pagination";
+import { geometryOf, geometryVars } from "../lib/pagination";
 import { renderHf, type HfKind, type HfRequest } from "../lib/headerFooter";
 import { scrollToHeading } from "../lib/toc";
 import { sanitizeHtml } from "../lib/fileFormats";
@@ -43,6 +42,7 @@ import {
   type FloatBox,
 } from "../lib/floatImage";
 import type { GuideLine } from "../lib/snapGuides";
+import { cleanPastedHtml, plainToParagraphs } from "../lib/pasteClean";
 
 export interface EditorProps {
   docId: string | null;
@@ -64,6 +64,7 @@ export interface EditorProps {
   fileInputRef: React.RefObject<HTMLInputElement>;
 }
 
+/** Вставка картинки в позицию курсора или сохранённого выделения. */
 export function insertImageAtCursor(
   page: HTMLElement,
   savedRange: Range | null,
@@ -144,7 +145,7 @@ export async function computeInsertSize(
   return fitWidth(natural, maxWidth);
 }
 
-/** Все свободные картинки документа в координатах листа. */
+/** Все свободные картинки листа в координатах листа. */
 function collectFloats(page: HTMLElement): FloatBox[] {
   return Array.from(page.querySelectorAll<HTMLElement>(`[${FLOAT_ATTR}]`)).map(readFloat);
 }
@@ -174,6 +175,7 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const indicatorRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
+  const ctxRangeRef = useRef<Range | null>(null);
 
   const [pageEl, setPageEl] = useState<HTMLDivElement | null>(null);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
@@ -195,7 +197,6 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     target: ContextTarget;
     groups: MenuGroup[];
   } | null>(null);
-  const ctxRangeRef = useRef<Range | null>(null);
 
   const [, setTick] = useState(0);
   const bump = () => setTick((t) => t + 1);
@@ -233,12 +234,14 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     workspaceRef.current = el;
   }, []);
 
+  // Масштаб листа через CSS-переменную
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
     ws.style.setProperty("--zoom", String(zoomFactor(zoom)));
   }, [zoom]);
 
+  // Колёсико с Ctrl: passive: false, чтобы preventDefault гасил встроенный зум WebView2
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
@@ -254,27 +257,33 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     return () => ws.removeEventListener("wheel", onWheel);
   }, [zoom, onZoomChange]);
 
+  // Снимаем выделение, если элемент удалён из DOM
   useEffect(() => {
     if (selectedImg && !selectedImg.isConnected) setSelectedImg(null);
     if (activeTable && !activeTable.table.isConnected) setActiveTable(null);
   });
 
+  // При смене документа сбрасываем временные состояния
   useEffect(() => {
     setHfEdit(null);
     setCtx(null);
     setGuides(null);
   }, [docId]);
 
+  // Открытие колонтитула из шапки приложения
   useEffect(() => {
     if (!hfRequest) return;
     setHfEdit({ kind: hfRequest.kind, sheet: 0 });
     workspaceRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [hfRequest]);
 
+  // При смене ориентации или полей свободные картинки возвращаем внутрь листа
   useEffect(() => {
     const page = pageRef.current;
     if (!page) return;
-    page.querySelectorAll<HTMLElement>(`[${FLOAT_ATTR}]`).forEach((h) => clampFloatInPlace(h, geo));
+    page
+      .querySelectorAll<HTMLElement>(`[${FLOAT_ATTR}]`)
+      .forEach((h) => clampFloatInPlace(h, geo));
   }, [geo.pageW, geo.pageH, geo.stride]);
 
   const insertFiles = async (files: FileList | File[]) => {
@@ -309,6 +318,7 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     setActiveTable(table && cell ? { table, cell } : null);
   };
 
+  /** Двойной клик по верхней или нижней полосе листа открывает колонтитул. */
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -327,19 +337,21 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     const indicator = indicatorRef.current;
     if (e.button !== 0 || !page || !wrap || !indicator) return;
 
+    // Свободная картинка: перетаскивание по листу с магнитными направляющими
     const holder = floatOf(e.target);
     if (holder) {
       e.preventDefault();
       const img = holder.querySelector("img");
       if (img) setSelectedImg(img);
 
-      // Остальные картинки передаём, чтобы привязка видела их края и центры
+      const self = readFloat(holder);
       const others = collectFloats(page).filter(
-        (o) => !(o.page === readFloat(holder).page && o.x === readFloat(holder).x && o.y === readFloat(holder).y)
+        (o) => !(o.page === self.page && o.x === self.x && o.y === self.y)
       );
 
       beginFloatDrag(e.nativeEvent, holder, page, geo, others, {
-        onGuides: (lines) => setGuides(lines.length ? { page: readFloat(holder).page, lines } : null),
+        onGuides: (lines: GuideLine[]) =>
+          setGuides(lines.length ? { page: self.page, lines } : null),
         onEnd: (moved) => {
           setGuides(null);
           if (moved) onInput();
@@ -349,6 +361,7 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
       return;
     }
 
+    // Обычная картинка в тексте: перетаскивание с вставкой между абзацами
     const img = e.target;
     if (!(img instanceof HTMLImageElement)) return;
 
@@ -369,14 +382,41 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     if (e.target instanceof HTMLImageElement) e.preventDefault();
   };
 
+  /**
+   * Вставка из буфера.
+   * Картинка вставляется как раньше. Текст очищается от чужого форматирования,
+   * чтобы верстка документа не ломалась.
+   */
   const onPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const items = Array.from(e.clipboardData.items);
+
     const imgItem = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
-    if (!imgItem) return;
-    const file = imgItem.getAsFile();
-    if (!file || !isImageFile(file)) return;
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file && isImageFile(file)) {
+        e.preventDefault();
+        void insertFiles([file]);
+      }
+      return;
+    }
+
+    const html = e.clipboardData.getData("text/html");
+    const text = e.clipboardData.getData("text/plain");
+    const payload = (html ? cleanPastedHtml(html) : "") || plainToParagraphs(text);
+    if (!payload) return;
+
     e.preventDefault();
-    void insertFiles([file]);
+
+    const sel = window.getSelection();
+    const page = pageRef.current;
+    if (!page) return;
+    if (!sel || sel.rangeCount === 0 || !page.contains(sel.anchorNode)) {
+      page.focus();
+    }
+
+    // insertHTML заменяет выделенный фрагмент и не трогает остальной документ
+    document.execCommand("insertHTML", false, payload);
+    onInput();
   };
 
   const onDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -400,6 +440,9 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     void insertFiles(e.dataTransfer.files);
   };
 
+  // ---- Режимы изображения ----
+
+  /** Переключает картинку между «В тексте» и «Свободно». */
   const setImageMode = (img: HTMLImageElement, mode: ImageMode) => {
     const page = pageRef.current;
     if (!page || !img.isConnected) return;
@@ -420,6 +463,7 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     bump();
   };
 
+  /** Удаляет картинку вместе с её абзацем или обёрткой. */
   const removeImage = (img: HTMLImageElement) => {
     const holder = floatOf(img);
     if (holder) holder.remove();
@@ -470,6 +514,8 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
     onInput();
     bump();
   };
+
+  // ---- Контекстное меню ----
 
   const restoreCtxRange = () => {
     const page = pageRef.current;
@@ -614,18 +660,7 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
   const selectedIsFloating = selectedImg ? floatOf(selectedImg) !== null : false;
 
   return (
-    <main
-  className="workspace"
-  ref={setWorkspaceRef}
-  style={{
-    ["--sheet-bg" as string]: PAPER_COLORS[paper].bg,
-    ["--sheet-text" as string]: PAPER_COLORS[paper].text,
-    ["--sheet-muted" as string]: PAPER_COLORS[paper].muted,
-    ["--sheet-border" as string]: PAPER_COLORS[paper].border,
-    ["--sheet-line" as string]: PAPER_COLORS[paper].line,
-  }}
-  data-paper={paper}
->
+    <main className="workspace" ref={setWorkspaceRef}>
       <div className="zoom-stage" style={{ width: geo.pageW * zoomFactor(zoom) }}>
         <div
           className="page-wrap"
@@ -686,21 +721,13 @@ export const Editor = forwardRef<HTMLDivElement, EditorProps>((props, ref) => {
                 <div
                   key={`gx-${i}`}
                   className={`snap-guide v ${g.kind}`}
-                  style={{
-                    left: g.pos,
-                    top: guides.page * geo.stride,
-                    height: geo.pageH,
-                  }}
+                  style={{ left: g.pos, top: guides.page * geo.stride, height: geo.pageH }}
                 />
               ) : (
                 <div
                   key={`gy-${i}`}
                   className={`snap-guide h ${g.kind}`}
-                  style={{
-                    top: guides.page * geo.stride + g.pos,
-                    left: 0,
-                    width: geo.pageW,
-                  }}
+                  style={{ top: guides.page * geo.stride + g.pos, left: 0, width: geo.pageW }}
                 />
               )
             )}
