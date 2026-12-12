@@ -29,3 +29,5 @@
    ```bash
    git clone [https://github.com/shuhratjon01/Vellum.git](https://github.com/shuhratjon01/Vellum.git)
    cd Vellum
+
+assisted by Claude / prompts & notes by Gemini
