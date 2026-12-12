@@ -11,6 +11,8 @@ import {
   type SortKey,
 } from "../lib/libraryView";
 import type { DocMeta, Paper } from "../lib/documentStore";
+import { useT, type Key } from "../lib/i18n";
+import type { Lang } from "../lib/settingsStore";
 
 interface HubScreenProps {
   docs: DocMeta[];
@@ -21,12 +23,19 @@ interface HubScreenProps {
   onToggleFavorite: (id: string) => void;
   /** Асинхронное удаление. Должно бросать ошибку при неудаче. */
   onDelete: (id: string) => Promise<void>;
+  onSettings: () => void;
 }
 
-const SECTION_TITLES: Record<LibrarySection, string> = {
-  all: "Документы",
-  recent: "Недавние",
-  favorites: "Избранное",
+const SECTION_TITLE_KEYS: Record<LibrarySection, Key> = {
+  all: "docs_title",
+  recent: "library_recent",
+  favorites: "library_favorites",
+};
+
+const SORT_KEYS: Record<SortKey, Key> = {
+  updated: "sort_updated",
+  title: "sort_title",
+  created: "sort_created",
 };
 
 export function HubScreen({
@@ -37,7 +46,9 @@ export function HubScreen({
   onRename,
   onToggleFavorite,
   onDelete,
+  onSettings,
 }: HubScreenProps) {
+  const { t, lang } = useT();
   const [section, setSection] = useState<LibrarySection>("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("updated");
@@ -52,9 +63,7 @@ export function HubScreen({
     [docs, section, query, sort]
   );
 
-  // Документ берём по id из актуального списка, а не из снимка на момент клика
   const pendingDoc = pendingId ? docs.find((d) => d.id === pendingId) ?? null : null;
-
   const showCreate = section === "all" && query.trim() === "";
 
   const confirmDelete = async () => {
@@ -69,18 +78,14 @@ export function HubScreen({
         section={section}
         counts={counts}
         onSection={setSection}
-        onSettings={() => {}}
+        onSettings={onSettings}
       />
 
       <main className="lib-main">
         <header className="lib-head">
           <div className="lib-title">
-            <h1>{SECTION_TITLES[section]}</h1>
-            <p>
-              {visible.length === 0
-                ? "Ничего не найдено"
-                : `${visible.length} ${plural(visible.length, ["документ", "документа", "документов"])}`}
-            </p>
+            <h1>{t(SECTION_TITLE_KEYS[section])}</h1>
+            <p>{visible.length === 0 ? t("not_found") : countText(visible.length, lang)}</p>
           </div>
 
           <div className="lib-tools">
@@ -88,10 +93,10 @@ export function HubScreen({
               <span aria-hidden="true">⌕</span>
               <input
                 type="search"
-                placeholder="Поиск документов"
+                placeholder={t("search_placeholder")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                aria-label="Поиск документов"
+                aria-label={t("search_placeholder")}
               />
             </label>
 
@@ -99,17 +104,17 @@ export function HubScreen({
               className="lib-select"
               value={sort}
               onChange={(e) => setSort(e.target.value as SortKey)}
-              aria-label="Сортировка"
+              aria-label={t("sort_updated")}
             >
               {SORT_OPTIONS.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.label}
+                  {t(SORT_KEYS[o.id])}
                 </option>
               ))}
             </select>
 
             <button type="button" className="ghost-btn" onClick={onOpenFile} title="Открыть (Ctrl+O)">
-              Открыть файл
+              {t("open_file")}
             </button>
           </div>
         </header>
@@ -118,7 +123,7 @@ export function HubScreen({
           {showCreate && (
             <div className="lib-create">
               <NewDocCard paper={newPaper} onClick={() => onCreate(newPaper)} />
-              <div className="lib-paper-switch" role="radiogroup" aria-label="Цвет нового листа">
+              <div className="lib-paper-switch" role="radiogroup" aria-label={t("paper_light")}>
                 {(["light", "dark"] as Paper[]).map((p) => (
                   <button
                     key={p}
@@ -128,7 +133,7 @@ export function HubScreen({
                     className={newPaper === p ? "active" : ""}
                     onClick={() => setNewPaper(p)}
                   >
-                    {p === "light" ? "Светлый" : "Тёмный"}
+                    {p === "light" ? t("paper_light") : t("paper_dark")}
                   </button>
                 ))}
               </div>
@@ -149,31 +154,28 @@ export function HubScreen({
 
         {visible.length === 0 && !showCreate && (
           <div className="lib-empty">
-            <p>
-              {section === "favorites"
-                ? "Отметьте документы звёздочкой в меню карточки"
-                : "Попробуйте другой запрос"}
-            </p>
+            <p>{section === "favorites" ? t("mark_favorites_hint") : t("try_other_query")}</p>
           </div>
         )}
       </main>
 
       <ConfirmDialog
         open={pendingDoc !== null}
-        title="Удалить документ?"
-        message={
-          pendingDoc
-            ? `«${pendingDoc.title}» будет удалён из библиотеки. Это действие нельзя отменить.`
-            : ""
-        }
-        confirmLabel="Удалить"
-        cancelLabel="Отмена"
+        title={t("confirm_delete_title")}
+        message={pendingDoc ? t("confirm_delete_text", { name: pendingDoc.title }) : ""}
+        confirmLabel={t("delete")}
+        cancelLabel={t("cancel")}
         danger
         onConfirm={confirmDelete}
         onCancel={() => setPendingId(null)}
       />
     </div>
   );
+}
+
+function countText(n: number, lang: Lang): string {
+  if (lang === "en") return `${n} ${n === 1 ? "document" : "documents"}`;
+  return `${n} ${plural(n, ["документ", "документа", "документов"])}`;
 }
 
 function plural(n: number, forms: [string, string, string]): string {
