@@ -24,6 +24,7 @@ interface HubScreenProps {
   /** Асинхронное удаление. Должно бросать ошибку при неудаче. */
   onDelete: (id: string) => Promise<void>;
   onSettings: () => void;
+  onExportDoc: (id: string) => void;
 }
 
 const SECTION_TITLE_KEYS: Record<LibrarySection, Key> = {
@@ -47,6 +48,7 @@ export function HubScreen({
   onToggleFavorite,
   onDelete,
   onSettings,
+  onExportDoc,
 }: HubScreenProps) {
   const { t, lang } = useT();
   const [section, setSection] = useState<LibrarySection>("all");
@@ -148,6 +150,7 @@ export function HubScreen({
               onRename={(title) => onRename(doc.id, title)}
               onToggleFavorite={() => onToggleFavorite(doc.id)}
               onRequestDelete={(id) => setPendingId(id)}
+              onRequestExport={() => onExportDoc(doc.id)}
             />
           ))}
         </div>
