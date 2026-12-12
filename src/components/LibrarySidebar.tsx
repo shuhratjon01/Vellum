@@ -1,4 +1,5 @@
 import type { LibrarySection } from "../lib/libraryView";
+import { useT, type Key } from "../lib/i18n";
 
 interface LibrarySidebarProps {
   section: LibrarySection;
@@ -7,13 +8,15 @@ interface LibrarySidebarProps {
   onSettings: () => void;
 }
 
-const ITEMS: { id: LibrarySection; label: string; icon: string }[] = [
-  { id: "all", label: "Все документы", icon: "▤" },
-  { id: "recent", label: "Недавние", icon: "◷" },
-  { id: "favorites", label: "Избранное", icon: "★" },
+const ITEMS: { id: LibrarySection; labelKey: Key; icon: string }[] = [
+  { id: "all", labelKey: "library_all", icon: "▤" },
+  { id: "recent", labelKey: "library_recent", icon: "◷" },
+  { id: "favorites", labelKey: "library_favorites", icon: "★" },
 ];
 
 export function LibrarySidebar({ section, counts, onSection, onSettings }: LibrarySidebarProps) {
+  const { t } = useT();
+
   return (
     <aside className="lib-sidebar">
       <nav className="lib-nav">
@@ -24,8 +27,10 @@ export function LibrarySidebar({ section, counts, onSection, onSettings }: Libra
             className={`lib-nav-item ${section === item.id ? "active" : ""}`}
             onClick={() => onSection(item.id)}
           >
-            <span className="lib-nav-icon" aria-hidden="true">{item.icon}</span>
-            <span className="lib-nav-label">{item.label}</span>
+            <span className="lib-nav-icon" aria-hidden="true">
+              {item.icon}
+            </span>
+            <span className="lib-nav-label">{t(item.labelKey)}</span>
             <span className="lib-nav-count">{counts[item.id]}</span>
           </button>
         ))}
@@ -33,8 +38,10 @@ export function LibrarySidebar({ section, counts, onSection, onSettings }: Libra
 
       <div className="lib-sidebar-foot">
         <button type="button" className="lib-nav-item" onClick={onSettings}>
-          <span className="lib-nav-icon" aria-hidden="true">⚙</span>
-          <span className="lib-nav-label">Настройки</span>
+          <span className="lib-nav-icon" aria-hidden="true">
+            ⚙
+          </span>
+          <span className="lib-nav-label">{t("settings")}</span>
         </button>
       </div>
     </aside>
