@@ -7,19 +7,11 @@ import { PageLayoutMenu } from "./components/PageLayoutMenu";
 import { NavPanel } from "./components/NavPanel";
 import { StatusBar } from "./components/StatusBar";
 import type { SaveState } from "./components/SaveIndicator";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { ExportDialog } from "./components/ExportDialog";
 import { buildDocx } from "./lib/htmlToDocx";
 import { basename, pickOpenFile, pickSavePath, writeAt } from "./lib/fileIO";
 import { baseName, importBytes, serializeDword, wordsOfHtml } from "./lib/fileFormats";
-import { SettingsScreen } from "./components/SettingsScreen";
-import { ExportDialog } from "./components/ExportDialog";
-import {
-  exportDocument,
-  makeExportRequest,
-  type ExportPayload,
-  type ExportRequest,
-} from "./lib/exportService";
-import { useT } from "./lib/i18n";
-import { newDocStyleAttr, effectiveDefaults } from "./lib/settingsStore";
 import {
   GAP,
   ensureHeadingIds,
@@ -40,6 +32,15 @@ import {
 import { attachHotkeys, type HotkeyAction } from "./lib/hotkeys";
 import { ZOOM_DEFAULT, clampZoom, zoomIn, zoomOut } from "./lib/zoom";
 import { readTheme, applyTheme, toggleTheme, type Theme } from "./lib/theme";
+import { useT } from "./lib/i18n";
+import { newDocStyleAttr, effectiveDefaults } from "./lib/settingsStore";
+import { createRelayoutQueue } from "./lib/relayoutQueue";
+import {
+  exportDocument,
+  makeExportRequest,
+  type ExportPayload,
+  type ExportRequest,
+} from "./lib/exportService";
 import {
   DEFAULT_LAYOUT,
   countWords,
@@ -56,8 +57,14 @@ import {
 } from "./lib/documentStore";
 
 type View = "hub" | "editor" | "settings";
+
 const EMPTY_FORMAT: FormatState = {
-  bold: false, italic: false, underline: false, strike: false, ul: false, ol: false,
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  ul: false,
+  ol: false,
 };
 
 const readFormats = (): FormatState => ({
@@ -75,17 +82,19 @@ const selectionIn = (el: HTMLElement | null) => {
 };
 
 export default function App() {
+  const { t } = useT();
+
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedRange = useRef<Range | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const savedTimer = useRef<number | undefined>(undefined);
   const currentIdRef = useRef<string | null>(null);
+  const pageCountRef = useRef(1);
+  const relayoutRef = useRef<() => void>(() => {});
 
   const [view, setView] = useState<View>("hub");
   const [backView, setBackView] = useState<"hub" | "editor">("hub");
-    const [exportReq, setExportReq] = useState<ExportRequest | null>(null);
-  const { t } = useT();
   const [docId, setDocId] = useState<string | null>(null);
   const [docs, setDocs] = useState<DocMeta[]>(() => listDocs());
   const [title, setTitle] = useState("");
@@ -121,6 +130,11 @@ export default function App() {
   const [hitTotal, setHitTotal] = useState(0);
   const [focusToken, setFocusToken] = useState(0);
 
+  const [exportReq, setExportReq] = useState<ExportRequest | null>(null);
+
+  // Очередь пересчёта страниц: несколько правок подряд дают один пересчёт
+  const [relayoutQueue] = useState(() => createRelayoutQueue(() => relayoutRef.current()));
+
   const refreshDocs = useCallback(() => setDocs(listDocs()), []);
 
   const getPage = useCallback(() => editorRef.current, []);
@@ -140,20 +154,19 @@ export default function App() {
     setStats({ words: countWords(text), chars: text.replace(/\n/g, "").length });
   }, []);
 
+  /** Раскладывает блоки по листам и сразу обновляет счётчик страниц. */
   const relayout = useCallback(() => {
     const el = editorRef.current;
     if (!el || el.offsetParent === null) return;
     ensureHeadingIds(el);
     const pages = paginate(el, geometryOf(layoutRef.current, gapRef.current));
+    pageCountRef.current = pages;
     setPageCount(pages);
     setHasToc(el.querySelector("[data-toc]") !== null);
     window.dispatchEvent(new Event("resize"));
-    return pages;
   }, []);
 
-  // Текущее число страниц нужно сохранению; держим его в ref, чтобы не пересоздавать колбэки
-  const pageCountRef = useRef(pageCount);
-  pageCountRef.current = pageCount;
+  relayoutRef.current = () => relayout();
 
   const saveNow = useCallback(() => {
     const id = currentIdRef.current;
@@ -174,11 +187,12 @@ export default function App() {
   }, [findOpen, findQuery, caseSensitive]);
 
   const scheduleSave = useCallback(() => {
-    relayout();
+    relayoutQueue.request();
     setSaveState("saving");
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       try {
+        relayoutQueue.flush();
         saveNow();
         setSaveState("saved");
         setStructureVersion((v) => v + 1);
@@ -189,7 +203,7 @@ export default function App() {
         setSaveState("error");
       }
     }, 400);
-  }, [relayout, saveNow]);
+  }, [relayoutQueue, saveNow]);
 
   const handleInput = () => {
     updateStats();
@@ -345,7 +359,7 @@ export default function App() {
   const openFind = (mode: "find" | "replace") => {
     setFindMode(mode);
     setFindOpen(true);
-    setFocusToken((t) => t + 1);
+    setFocusToken((v) => v + 1);
     const el = editorRef.current;
     if (el && selectionIn(el)) {
       savedRange.current = window.getSelection()!.getRangeAt(0).cloneRange();
@@ -400,6 +414,7 @@ export default function App() {
     scheduleSave();
   };
 
+  /** Снимает подсветку поиска на время действия и возвращает её после. */
   const withoutHighlights = async <T,>(el: HTMLElement, fn: () => Promise<T>): Promise<T> => {
     const had = el.querySelector("mark.find-hit") !== null;
     if (had) clearHighlights(el);
@@ -436,18 +451,20 @@ export default function App() {
     setView("editor");
     refreshDocs();
   };
-  const openSettings = () => {
-    setBackView(view === "editor" ? "editor" : "hub");
-    setView("settings");
-  };
 
-  const closeSettings = () => setView(backView);
   const createAndOpen = (p: Paper) => {
     const doc = createDoc(p, `Документ ${listDocs().length + 1}`);
     const styleAttr = newDocStyleAttr();
     if (styleAttr) updateDoc(doc.id, { html: `<p${styleAttr}><br></p>` }, false);
     openDoc(doc.id);
   };
+
+  const openSettings = () => {
+    setBackView(view === "editor" ? "editor" : "hub");
+    setView("settings");
+  };
+
+  const closeSettings = () => setView(backView);
 
   const goHub = () => {
     saveNow();
@@ -486,16 +503,62 @@ export default function App() {
     refreshDocs();
   };
 
-  /**
-   * Асинхронное удаление с проверкой. Ошибка пробрасывается в диалог,
-   * чтобы пользователь её увидел, а документ не пропадал молча.
-   */
+  /** Асинхронное удаление. Ошибка пробрасывается в диалог и показывается там. */
   const deleteFromHub = async (id: string): Promise<void> => {
     await Promise.resolve();
     if (!getDoc(id)) throw new Error("Документ уже удалён");
     deleteDoc(id);
     refreshDocs();
     setStatus("Документ удалён");
+  };
+
+  // ---- Экспорт через окно ----
+
+  const openExportForEditor = () => {
+    setExportReq(makeExportRequest({ kind: "editor" }, title));
+  };
+
+  const openExportForDoc = (id: string) => {
+    const doc = getDoc(id);
+    if (doc) setExportReq(makeExportRequest({ kind: "doc", id }, doc.title));
+  };
+
+  /**
+   * Выполняет экспорт из окна. Возвращает true, если файл сохранён.
+   * Ошибки пробрасываются в окно и показываются там.
+   */
+  const runExport = async (req: ExportRequest, payload: ExportPayload): Promise<boolean> => {
+    let savedPath: string | null;
+
+    if (req.source.kind === "editor") {
+      const el = editorRef.current;
+      if (!el) throw new Error(t("export_err_failed"));
+      relayoutQueue.flush();
+      savedPath = await withoutHighlights(el, () =>
+        exportDocument({ root: el, paper, layout, header, footer }, payload)
+      );
+    } else {
+      const doc = getDoc(req.source.id);
+      if (!doc) throw new Error(t("export_err_failed"));
+      const root = document.createElement("div");
+      root.innerHTML = doc.html;
+      savedPath = await exportDocument(
+        { root, paper: doc.paper, layout: doc.layout, header: doc.header, footer: doc.footer },
+        payload
+      );
+    }
+
+    if (!savedPath) return false;
+
+    if (payload.format === "docx") {
+      const id = req.source.kind === "editor" ? currentIdRef.current : req.source.id;
+      if (id) updateDoc(id, { exportedAt: Date.now() }, false);
+      refreshDocs();
+    }
+
+    setStatus(t("export_saved", { file: basename(savedPath) }));
+    setExportReq(null);
+    return true;
   };
 
   // ---- Файлы ----
@@ -533,20 +596,24 @@ export default function App() {
     }
   };
 
+  /** Быстрое сохранение (Ctrl+S) и «Как…» без окна экспорта. */
   const saveDocument = async (saveAs: boolean) => {
     const id = currentIdRef.current;
     const el = editorRef.current;
     if (!id || !el) return;
 
     try {
+      relayoutQueue.flush();
       const current = getDoc(id);
-       const chosen =
+      const defaultExt = effectiveDefaults().exportFormat;
+      const chosen =
         saveAs || !current?.filePath
-          ? await pickSavePath(`${title || "Документ"}.${effectiveDefaults().exportFormat}`)
+          ? await pickSavePath(`${title || "Документ"}.${defaultExt}`)
           : current.filePath;
       if (!chosen) return;
 
-      const target = /\.(vellum|dword|docx)$/i.test(chosen) ? chosen : `${chosen}.vellum`;
+      const hasExt = /\.(vellum|dword|docx)$/i.test(chosen);
+      const target = hasExt ? chosen : `${chosen}.${defaultExt}`;
       const isDocx = /\.docx$/i.test(target);
       setStatus("Сохранение…");
 
@@ -579,53 +646,14 @@ export default function App() {
     }
   };
 
-  const openExportForEditor = () => {
-    setExportReq(makeExportRequest({ kind: "editor" }, title));
-  };
-
-  const openExportForDoc = (id: string) => {
-    const doc = getDoc(id);
-    if (doc) setExportReq(makeExportRequest({ kind: "doc", id }, doc.title));
-  };
-
-  /**
-   * Выполняет экспорт из окна. Возвращает true, если файл сохранён:
-   * тогда окно закрывается. Ошибки пробрасываются в окно и показываются там.
-   */
-  const runExport = async (req: ExportRequest, payload: ExportPayload): Promise<boolean> => {
-    let savedPath: string | null;
-
-    if (req.source.kind === "editor") {
-      const el = editorRef.current;
-      if (!el) throw new Error("Редактор не готов");
-      savedPath = await withoutHighlights(el, () =>
-        exportDocument({ root: el, paper, layout, header, footer }, payload)
-      );
-    } else {
-      const doc = getDoc(req.source.id);
-      if (!doc) throw new Error("Документ не найден");
-      const root = document.createElement("div");
-      root.innerHTML = doc.html;
-      savedPath = await exportDocument(
-        { root, paper: doc.paper, layout: doc.layout, header: doc.header, footer: doc.footer },
-        payload
-      );
-    }
-
-    if (!savedPath) return false;
-
-    if (payload.format === "docx") {
-      const id = req.source.kind === "editor" ? currentIdRef.current : req.source.id;
-      if (id) updateDoc(id, { exportedAt: Date.now() }, false);
-      refreshDocs();
-    }
-
-    setStatus(t("export_saved", { file: basename(savedPath) }));
-    setExportReq(null);
-    return true;
-  };
-
   // ---- Горячие клавиши ----
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape" && findOpen) {
+      e.preventDefault();
+      closeFind();
+    }
+  };
 
   const runActionRef = useRef<(action: HotkeyAction) => void>(() => {});
   runActionRef.current = (action: HotkeyAction) => {
@@ -731,26 +759,56 @@ export default function App() {
               Лист: {paper === "dark" ? "тёмный" : "светлый"}
             </button>
             <span className="tb-sep" />
-            <button type="button" className="tb-btn" onClick={() => requestHf("header")} title="Редактировать верхний колонтитул">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => requestHf("header")}
+              title="Редактировать верхний колонтитул"
+            >
               Верх. кол.
             </button>
-            <button type="button" className="tb-btn" onClick={() => requestHf("footer")} title="Редактировать нижний колонтитул">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => requestHf("footer")}
+              title="Редактировать нижний колонтитул"
+            >
               Ниж. кол.
             </button>
-            <button type="button" className="tb-btn" onClick={insertOrUpdateToc} title="Оглавление по заголовкам H1–H3">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={insertOrUpdateToc}
+              title="Оглавление по заголовкам H1–H3"
+            >
               {hasToc ? "Обновить оглавление" : "Вставить оглавление"}
             </button>
             <button type="button" className="tb-btn" onClick={startPrint} title="Печать / PDF (Ctrl+P)">
               Печать / PDF
             </button>
             <span className="tb-sep" />
-            <button type="button" className="tb-btn" onClick={() => void openFromDisk()} title="Открыть (Ctrl+O)">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => void openFromDisk()}
+              title="Открыть (Ctrl+O)"
+            >
               Открыть
             </button>
-            <button type="button" className="tb-btn" onClick={() => void saveDocument(false)} title="Сохранить (Ctrl+S)">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => void saveDocument(false)}
+              title="Сохранить (Ctrl+S)"
+            >
               Сохранить
             </button>
-            <button type="button" className="tb-btn" onClick={() => void saveDocument(true)} title="Сохранить как… (Ctrl+Shift+S)">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => void saveDocument(true)}
+              title="Сохранить как… (Ctrl+Shift+S)"
+            >
               Как…
             </button>
             <button
@@ -787,16 +845,8 @@ export default function App() {
           onExportDoc={openExportForDoc}
         />
       )}
+
       {view === "settings" && <SettingsScreen onBack={closeSettings} />}
-      {exportReq && (
-        <ExportDialog
-          defaultTitle={exportReq.defaultTitle}
-          defaultAuthor={exportReq.defaultAuthor}
-          defaultFormat={exportReq.defaultFormat}
-          onExport={(payload) => runExport(exportReq, payload)}
-          onCancel={() => setExportReq(null)}
-        />
-      )}
 
       <div className="editor-shell" hidden={view !== "editor"}>
         <Toolbar
@@ -862,7 +912,7 @@ export default function App() {
             onCommand={(name) => cmd(name)}
             onZoomChange={applyZoom}
             onInput={handleInput}
-            onKeyDown={() => {}}
+            onKeyDown={onKeyDown}
             onHfChange={changeHf}
             savedRangeRef={savedRange}
             fileInputRef={fileInputRef}
@@ -880,6 +930,16 @@ export default function App() {
           onZoomReset={zoomReset}
         />
       </div>
+
+      {exportReq && (
+        <ExportDialog
+          defaultTitle={exportReq.defaultTitle}
+          defaultAuthor={exportReq.defaultAuthor}
+          defaultFormat={exportReq.defaultFormat}
+          onExport={(payload) => runExport(exportReq, payload)}
+          onCancel={() => setExportReq(null)}
+        />
+      )}
     </div>
   );
 }
