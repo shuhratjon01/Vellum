@@ -3,12 +3,15 @@ import { DocThumbnail } from "./DocThumbnail";
 import { ContextMenu, type MenuAnchor, type MenuItem } from "./ContextMenu";
 import { docStatus, type DocMeta } from "../lib/documentStore";
 import { relativeDate } from "../lib/libraryView";
+import { useT } from "../lib/i18n";
 
 interface DocCardProps {
   doc: DocMeta;
   onOpen: () => void;
   onRename: (title: string) => void;
   onToggleFavorite: () => void;
+  /** Открывает окно экспорта для этого документа. */
+  onRequestExport: () => void;
   /** Запрос удаления с идентификатором документа. Диалог открывает родитель. */
   onRequestDelete: (id: string) => void;
 }
@@ -16,7 +19,15 @@ interface DocCardProps {
 /** Останавливает всплытие: клик внутри действий не должен открывать документ. */
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-export function DocCard({ doc, onOpen, onRename, onToggleFavorite, onRequestDelete }: DocCardProps) {
+export function DocCard({
+  doc,
+  onOpen,
+  onRename,
+  onToggleFavorite,
+  onRequestExport,
+  onRequestDelete,
+}: DocCardProps) {
+  const { t } = useT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(doc.title);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -48,16 +59,22 @@ export function DocCard({ doc, onOpen, onRename, onToggleFavorite, onRequestDele
   };
 
   const menuItems: MenuItem[] = [
-    { id: "open", label: "Открыть", onSelect: onOpen },
-    { id: "rename", label: "Переименовать", onSelect: startRename },
+    { id: "open", label: t("menu_open"), onSelect: onOpen },
+    { id: "rename", label: t("menu_rename"), onSelect: startRename },
     {
       id: "fav",
-      label: doc.favorite ? "Убрать из избранного" : "В избранное",
+      label: doc.favorite ? t("menu_fav_remove") : t("menu_fav_add"),
       onSelect: onToggleFavorite,
     },
     {
+      id: "export",
+      label: t("menu_export"),
+      separatorBefore: true,
+      onSelect: onRequestExport,
+    },
+    {
       id: "delete",
-      label: "Удалить",
+      label: t("menu_delete"),
       danger: true,
       separatorBefore: true,
       onSelect: () => onRequestDelete(doc.id),
@@ -81,7 +98,11 @@ export function DocCard({ doc, onOpen, onRename, onToggleFavorite, onRequestDele
     >
       <div className="doc-preview">
         <DocThumbnail html={doc.html} paper={doc.paper} width={184} />
-        {doc.favorite && <span className="fav-mark" title="В избранном">★</span>}
+        {doc.favorite && (
+          <span className="fav-mark" title={t("in_favorites")}>
+            ★
+          </span>
+        )}
         <div
           className="card-actions"
           onClick={stop}
@@ -92,8 +113,8 @@ export function DocCard({ doc, onOpen, onRename, onToggleFavorite, onRequestDele
           <button
             type="button"
             className="card-menu-btn"
-            title="Действия"
-            aria-label="Действия с документом"
+            title={t("card_actions")}
+            aria-label={t("card_actions")}
             onClick={openFromButton}
             onMouseDown={stop}
           >
@@ -130,7 +151,9 @@ export function DocCard({ doc, onOpen, onRename, onToggleFavorite, onRequestDele
         <div className="doc-meta">
           <span>{relativeDate(doc.updatedAt)}</span>
           <span className="dot-sep">·</span>
-          <span>{doc.pages} стр.</span>
+          <span>
+            {doc.pages} {t("pages_short")}
+          </span>
         </div>
 
         <span className={`badge badge-${status.tone}`}>{status.label}</span>
