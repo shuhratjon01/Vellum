@@ -1,11 +1,5 @@
 import * as mammoth from "mammoth";
-import {
-  DEFAULT_LAYOUT,
-  countWords,
-  type DocMeta,
-  type PageLayout,
-  type Paper,
-} from "./documentStore";
+import { DEFAULT_LAYOUT, countWords, type PageLayout, type Paper } from "./documentStore";
 import { normalizeTablesIn } from "./tableImport";
 
 /** Формат текущих файлов Vellum (расширение .vellum). */
@@ -17,6 +11,7 @@ export interface DwordFile {
   format: "vellum" | "dword";
   version: 1;
   title: string;
+  author?: string;
   paper: Paper;
   layout: PageLayout;
   header: string;
@@ -30,23 +25,32 @@ export interface ImportedContent {
   paper: Paper;
   layout: PageLayout;
   title?: string;
+  author?: string;
   header?: string;
   footer?: string;
 }
 
+export interface DwordMeta {
+  title: string;
+  paper: Paper;
+  layout: PageLayout;
+  header: string;
+  footer: string;
+  author?: string;
+}
+
 /** Имя функции оставлено прежним, чтобы не менять импорты. Пишет формат Vellum. */
-export function serializeDword(
-  doc: Pick<DocMeta, "title" | "paper" | "layout" | "header" | "footer">,
-  html: string
-): string {
+export function serializeDword(meta: DwordMeta, html: string): string {
+  const author = meta.author?.trim();
   const file: DwordFile = {
     format: VELLUM_FORMAT,
     version: 1,
-    title: doc.title,
-    paper: doc.paper,
-    layout: doc.layout,
-    header: doc.header,
-    footer: doc.footer,
+    title: meta.title,
+    ...(author ? { author } : {}),
+    paper: meta.paper,
+    layout: meta.layout,
+    header: meta.header,
+    footer: meta.footer,
     html,
     savedAt: new Date().toISOString(),
   };
@@ -73,6 +77,7 @@ export function parseDword(text: string): ImportedContent {
     paper: data.paper === "light" ? "light" : "dark",
     layout: normalizeLayout(data.layout),
     title: typeof data.title === "string" ? data.title : undefined,
+    author: typeof data.author === "string" ? data.author : undefined,
     header: sanitizeHtml(typeof data.header === "string" ? data.header : ""),
     footer: sanitizeHtml(typeof data.footer === "string" ? data.footer : ""),
   };
