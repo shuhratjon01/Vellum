@@ -10,6 +10,16 @@ import type { SaveState } from "./components/SaveIndicator";
 import { buildDocx } from "./lib/htmlToDocx";
 import { basename, pickOpenFile, pickSavePath, writeAt } from "./lib/fileIO";
 import { baseName, importBytes, serializeDword, wordsOfHtml } from "./lib/fileFormats";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { ExportDialog } from "./components/ExportDialog";
+import {
+  exportDocument,
+  makeExportRequest,
+  type ExportPayload,
+  type ExportRequest,
+} from "./lib/exportService";
+import { useT } from "./lib/i18n";
+import { newDocStyleAttr, effectiveDefaults } from "./lib/settingsStore";
 import {
   GAP,
   ensureHeadingIds,
@@ -45,8 +55,7 @@ import {
   type Paper,
 } from "./lib/documentStore";
 
-type View = "hub" | "editor";
-
+type View = "hub" | "editor" | "settings";
 const EMPTY_FORMAT: FormatState = {
   bold: false, italic: false, underline: false, strike: false, ul: false, ol: false,
 };
@@ -74,6 +83,9 @@ export default function App() {
   const currentIdRef = useRef<string | null>(null);
 
   const [view, setView] = useState<View>("hub");
+  const [backView, setBackView] = useState<"hub" | "editor">("hub");
+    const [exportReq, setExportReq] = useState<ExportRequest | null>(null);
+  const { t } = useT();
   const [docId, setDocId] = useState<string | null>(null);
   const [docs, setDocs] = useState<DocMeta[]>(() => listDocs());
   const [title, setTitle] = useState("");
@@ -424,9 +436,16 @@ export default function App() {
     setView("editor");
     refreshDocs();
   };
+  const openSettings = () => {
+    setBackView(view === "editor" ? "editor" : "hub");
+    setView("settings");
+  };
 
+  const closeSettings = () => setView(backView);
   const createAndOpen = (p: Paper) => {
     const doc = createDoc(p, `Документ ${listDocs().length + 1}`);
+    const styleAttr = newDocStyleAttr();
+    if (styleAttr) updateDoc(doc.id, { html: `<p${styleAttr}><br></p>` }, false);
     openDoc(doc.id);
   };
 
@@ -523,7 +542,7 @@ export default function App() {
       const current = getDoc(id);
        const chosen =
         saveAs || !current?.filePath
-          ? await pickSavePath(`${title || "Документ"}.vellum`)
+          ? await pickSavePath(`${title || "Документ"}.${effectiveDefaults().exportFormat}`)
           : current.filePath;
       if (!chosen) return;
 
@@ -560,25 +579,50 @@ export default function App() {
     }
   };
 
-  const exportDocx = async () => {
-    const el = editorRef.current;
-    if (!el) return;
-    try {
-      const chosen = await pickSavePath(`${title || "document"}.docx`);
-      if (!chosen) return;
-      const target = /\.docx$/i.test(chosen) ? chosen : `${chosen}.docx`;
-      setStatus("Экспорт…");
-      await withoutHighlights(el, async () => {
-        await writeAt(
-          target,
-          await buildDocx(el, title || "document", layout, { header, footer })
-        );
-      });
-      setStatus(`Экспорт: ${basename(target)}`);
-    } catch (err) {
-      console.error(err);
-      setStatus("Ошибка экспорта");
+  const openExportForEditor = () => {
+    setExportReq(makeExportRequest({ kind: "editor" }, title));
+  };
+
+  const openExportForDoc = (id: string) => {
+    const doc = getDoc(id);
+    if (doc) setExportReq(makeExportRequest({ kind: "doc", id }, doc.title));
+  };
+
+  /**
+   * Выполняет экспорт из окна. Возвращает true, если файл сохранён:
+   * тогда окно закрывается. Ошибки пробрасываются в окно и показываются там.
+   */
+  const runExport = async (req: ExportRequest, payload: ExportPayload): Promise<boolean> => {
+    let savedPath: string | null;
+
+    if (req.source.kind === "editor") {
+      const el = editorRef.current;
+      if (!el) throw new Error("Редактор не готов");
+      savedPath = await withoutHighlights(el, () =>
+        exportDocument({ root: el, paper, layout, header, footer }, payload)
+      );
+    } else {
+      const doc = getDoc(req.source.id);
+      if (!doc) throw new Error("Документ не найден");
+      const root = document.createElement("div");
+      root.innerHTML = doc.html;
+      savedPath = await exportDocument(
+        { root, paper: doc.paper, layout: doc.layout, header: doc.header, footer: doc.footer },
+        payload
+      );
     }
+
+    if (!savedPath) return false;
+
+    if (payload.format === "docx") {
+      const id = req.source.kind === "editor" ? currentIdRef.current : req.source.id;
+      if (id) updateDoc(id, { exportedAt: Date.now() }, false);
+      refreshDocs();
+    }
+
+    setStatus(t("export_saved", { file: basename(savedPath) }));
+    setExportReq(null);
+    return true;
   };
 
   // ---- Горячие клавиши ----
@@ -664,7 +708,7 @@ export default function App() {
       onClick={onToggleTheme}
       title="Переключить тему приложения"
     >
-      {theme === "dark" ? "Светлая тема" : "Тёмная тема"}
+      {theme === "dark" ? t("theme_to_light") : t("theme_to_dark")}
     </button>
   );
 
@@ -674,7 +718,7 @@ export default function App() {
         {view === "editor" ? (
           <>
             <button type="button" className="tb-btn" onClick={goHub} title="Все документы">
-              ← Документы
+              ← {t("back_docs")}
             </button>
             <input
               className="title-input"
@@ -739,6 +783,18 @@ export default function App() {
           onRename={renameFromHub}
           onToggleFavorite={toggleFavoriteFromHub}
           onDelete={deleteFromHub}
+          onSettings={openSettings}
+          onExportDoc={openExportForDoc}
+        />
+      )}
+      {view === "settings" && <SettingsScreen onBack={closeSettings} />}
+      {exportReq && (
+        <ExportDialog
+          defaultTitle={exportReq.defaultTitle}
+          defaultAuthor={exportReq.defaultAuthor}
+          defaultFormat={exportReq.defaultFormat}
+          onExport={(payload) => runExport(exportReq, payload)}
+          onCancel={() => setExportReq(null)}
         />
       )}
 
@@ -755,7 +811,7 @@ export default function App() {
             saveNow();
             createAndOpen(paper);
           }}
-          onExport={() => void exportDocx()}
+          onExport={openExportForEditor}
           onInsertImage={requestInsertImage}
           onInsertTable={insertTable}
           onOpenFind={() => openFind("find")}
